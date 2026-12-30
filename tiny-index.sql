@@ -1,14 +1,19 @@
-CREATE TABLE evidence (evidence_id INTEGER PRIMARY KEY, body TEXT NOT NULL, source TEXT, locator TEXT);
-CREATE VIRTUAL TABLE postings USING fts5(evidence_id UNINDEXED, terms, weight UNINDEXED, tokenize='porter unicode61');
+CREATE VIRTUAL TABLE passages USING fts5(
+  id UNINDEXED, body, terms, tags UNINDEXED, source UNINDEXED, locator UNINDEXED,
+  tokenize='porter unicode61'
+);
 
 CREATE VIEW search AS
-SELECT q, pos, evidence_id, body, source, locator
+SELECT q, pos, id, body, tags, source, locator
 FROM (
-  SELECT j.json AS q, evidence_id, row_number() OVER (
-    PARTITION BY j.json ORDER BY min(rank * coalesce(weight, 1)), evidence_id
-  ) AS pos
-  FROM json_each AS j CROSS JOIN postings(j.value)
-  WHERE j.key IS NULL AND j.type = 'text' AND trim(j.value) <> ''
-  GROUP BY j.json, evidence_id
-) JOIN evidence USING (evidence_id)
+  SELECT j.json AS q, p.id, p.body, p.tags, p.source, p.locator,
+    row_number() OVER (
+      PARTITION BY j.json ORDER BY p.rank * CASE WHEN j.key = 0 AND EXISTS (
+        SELECT 1 FROM json_each(j.json) AS t JOIN json_each(p.tags) AS a ON a.value = t.value
+        WHERE t.key > 0
+      ) THEN 1.15 ELSE 1 END, p.rowid
+    ) AS pos
+  FROM json_each AS j CROSS JOIN passages(j.value) AS p
+  WHERE (j.key IS NULL OR j.key = 0) AND j.type = 'text' AND trim(j.value) <> ''
+)
 WHERE pos <= 8 ORDER BY pos;
